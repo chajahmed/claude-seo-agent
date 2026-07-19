@@ -1,0 +1,15 @@
+{
+  "_comment": "Copy this file to config/seeds.json and customize. seeds = your niche keywords (used for question mining). psiPages = key page paths tested by PageSpeed and schema checks. locales = URL path prefixes that mark localized pages (for hreflang checks); leave empty if your site is single-language.",
+  "seeds": [
+    "your main keyword",
+    "your product category",
+    "problem your product solves",
+    "your brand name"
+  ],
+  "psiPages": [
+    "/",
+    "/pricing",
+    "/blog"
+  ],
+  "locales": ["es", "fr", "de", "ar", "pt", "it", "id", "ja", "ko", "zh", "tr", "nl", "pl", "ru", "hi", "vi", "th"]
+}

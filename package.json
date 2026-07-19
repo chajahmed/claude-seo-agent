@@ -1,0 +1,37 @@
+{
+  "name": "claude-seo-agent",
+  "version": "1.0.0",
+  "description": "Free, local, autonomous SEO agent: Google Search Console analytics, full-site audits, live dashboard, and Claude Code as the brain that fixes issues and writes content.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chajahmed/claude-seo-agent.git"
+  },
+  "scripts": {
+    "collect": "node collectors/daily.mjs",
+    "collect:rankings": "node collectors/gsc-pull.mjs",
+    "collect:index": "node collectors/gsc-inspect.mjs",
+    "collect:crawl": "node collectors/crawl.mjs",
+    "collect:psi": "node collectors/psi.mjs",
+    "collect:questions": "node collectors/questions.mjs",
+    "collect:geo": "node collectors/geo-check.mjs",
+    "collect:backlinks": "node collectors/backlinks-import.mjs",
+    "weekly": "node collectors/weekly.mjs",
+    "audit": "node agent/audit.mjs && node agent/topics.mjs",
+    "fix": "node agent/fix.mjs",
+    "write": "node agent/write.mjs",
+    "indexnow": "node collectors/indexnow.mjs",
+    "dashboard": "node dashboard/server.mjs",
+    "report": "node lib/report.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.5.0",
+    "cheerio": "^1.0.0",
+    "googleapis": "^144.0.0"
+  }
+}

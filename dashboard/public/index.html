@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude SEO Agent</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e;
+  --muted: #898781; --grid: #e1e0d9; --border: rgba(11,11,11,0.10);
+  --s1: #2a78d6; --s2: #1baf7a; --s3: #eda100; --s4: #008300;
+  --good: #0ca30c; --warning: #fab219; --serious: #ec835a; --critical: #d03b3b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #ffffff; --ink2: #c3c2b7;
+    --muted: #898781; --grid: #2c2c2a; --border: rgba(255,255,255,0.10);
+    --s1: #3987e5; --s2: #199e70; --s3: #c98500; --s4: #008300;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; padding: 16px 24px 0; flex-wrap: wrap; }
+header h1 { font-size: 18px; margin: 0; }
+header .sub { color: var(--muted); font-size: 12px; }
+nav { display: flex; gap: 4px; padding: 12px 24px; flex-wrap: wrap; }
+nav button { border: 1px solid var(--border); background: var(--surface); color: var(--ink2);
+  padding: 6px 14px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
+nav button.active { color: var(--ink); border-color: var(--ink2); font-weight: 600; }
+main { padding: 0 24px 48px; max-width: 1200px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 8px 0 20px; }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+.tile .v { font-size: 26px; font-weight: 650; }
+.tile .l { color: var(--muted); font-size: 12px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 16px; margin-bottom: 16px; }
+.card h2 { font-size: 14px; margin: 0 0 10px; color: var(--ink2); font-weight: 600; }
+.chart-wrap { position: relative; height: 220px; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th { text-align: left; color: var(--muted); font-weight: 500; padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--grid); }
+td { padding: 6px 10px 6px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.overflow { overflow-x: auto; }
+.badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; }
+.badge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.b-critical { color: var(--critical); } .b-high { color: var(--serious); }
+.b-medium { color: var(--warning); } .b-low { color: var(--muted); }
+.b-pass { color: var(--good); } .b-warn { color: var(--warning); } .b-fail { color: var(--critical); }
+button.act { border: 1px solid var(--border); background: transparent; color: var(--ink2);
+  border-radius: 6px; padding: 3px 10px; cursor: pointer; font-size: 12px; margin-right: 4px; }
+button.act:hover { color: var(--ink); border-color: var(--ink2); }
+.hint { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
+code { background: var(--page); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 12px; }
+.url { color: var(--ink2); word-break: break-all; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Claude SEO Agent</h1>
+  <span class="sub" id="stamp"></span>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+const ORIGIN = "__SITE_ORIGIN__"; // injected by dashboard/server.mjs
+const TABS = ['Overview','Rankings','Indexation','Performance','Issues','Topics','GEO','Backlinks'];
+const nav = document.getElementById('nav');
+const main = document.getElementById('main');
+let charts = [];
+
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const fmt = (n) => n == null ? '–' : Number(n).toLocaleString();
+const get = (p) => fetch('/api/' + p).then((r) => r.json());
+const post = (path, status) => fetch('/api/' + path, { method: 'POST',
+  headers: { 'content-type': 'application/json' }, body: JSON.stringify({ status }) });
+
+function esc(s) { const d = document.createElement('div'); d.textContent = s ?? ''; return d.innerHTML; }
+function shortUrl(u) { return esc(String(u ?? '').replace(ORIGIN, '') || '/'); }
+
+function destroyCharts() { charts.forEach((c) => c.destroy()); charts = []; }
+
+function baseOpts(extra = {}) {
+  Chart.defaults.color = css('--muted');
+  Chart.defaults.borderColor = css('--grid');
+  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: 'index', intersect: false },
+    plugins: { legend: { display: false }, tooltip: { enabled: true } },
+    scales: {
+      x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+      y: { grid: { color: css('--grid') }, border: { display: false }, beginAtZero: true },
+    },
+    ...extra,
+  };
+}
+
+function lineChart(canvas, labels, series, opts = {}) {
+  const c = new Chart(canvas, {
+    type: 'line',
+    data: { labels, datasets: series.map((s) => ({
+      label: s.label, data: s.data, borderColor: s.color, backgroundColor: s.color,
+      borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.25,
+    })) },
+    options: baseOpts(opts),
+  });
+  charts.push(c);
+  return c;
+}
+
+function card(title, inner, hint) {
+  return `<div class="card"><h2>${title}</h2>${inner}${hint ? `<p class="hint">${hint}</p>` : ''}</div>`;
+}
+function tbl(headers, rows) {
+  return `<div class="overflow"><table><thead><tr>${headers.map((h) =>
+    `<th class="${h.startsWith('#') ? 'num' : ''}">${h.replace('#','')}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+const sevBadge = (s) => `<span class="badge b-${s}">${s}</span>`;
+
+// ---------- Tabs ----------
+const views = {
+  async Overview() {
+    const d = await get('overview');
+    const last = d.totals.at(-1) ?? {};
+    const openTotal = d.issues.reduce((a, i) => a + i.n, 0);
+    const indexed = d.coverage.find((c) => (c.state ?? '').includes('indexed'))?.n ?? 0;
+    const covTotal = d.coverage.reduce((a, c) => a + c.n, 0);
+    main.innerHTML = `
+      <div class="tiles">
+        <div class="tile"><div class="v">${fmt(last.clicks)}</div><div class="l">clicks · ${esc(last.date ?? '')}</div></div>
+        <div class="tile"><div class="v">${fmt(last.impressions)}</div><div class="l">impressions · ${esc(last.date ?? '')}</div></div>
+        <div class="tile"><div class="v">${last.position?.toFixed(1) ?? '–'}</div><div class="l">avg position</div></div>
+        <div class="tile"><div class="v">${covTotal ? indexed + '/' + covTotal : '–'}</div><div class="l">pages indexed${d.idxDate ? ' · ' + esc(d.idxDate) : ''}</div></div>
+        <div class="tile"><div class="v">${openTotal}</div><div class="l">open issues</div></div>
+        <div class="tile"><div class="v">${d.psiAvg ?? '–'}</div><div class="l">avg Lighthouse (mobile)</div></div>
+        <div class="tile"><div class="v">${fmt(d.backlinks)}</div><div class="l">backlinks tracked</div></div>
+      </div>
+      ${card('Impressions per day', '<div class="chart-wrap"><canvas id="c1"></canvas></div>')}
+      ${card('Clicks per day', '<div class="chart-wrap"><canvas id="c2"></canvas></div>')}
+      ${card('Average position per day (lower is better)', '<div class="chart-wrap"><canvas id="c3"></canvas></div>')}`;
+    const labels = d.totals.map((t) => t.date);
+    lineChart(document.getElementById('c1'), labels, [{ label: 'Impressions', data: d.totals.map((t) => t.impressions), color: css('--s1') }]);
+    lineChart(document.getElementById('c2'), labels, [{ label: 'Clicks', data: d.totals.map((t) => t.clicks), color: css('--s2') }]);
+    lineChart(document.getElementById('c3'), labels, [{ label: 'Avg position', data: d.totals.map((t) => t.position), color: css('--s4') }],
+      { scales: { x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+        y: { reverse: true, grid: { color: css('--grid') }, border: { display: false } } } });
+  },
+
+  async Rankings() {
+    const d = await get('rankings');
+    main.innerHTML = `
+      ${card('Opportunity keywords (position 4–25, last 28 days)', tbl(['Query','#Position','#Impressions'],
+        d.opportunities.map((r) => `<tr><td>${esc(r.query)}</td><td class="num">${r.position}</td><td class="num">${fmt(r.impressions)}</td></tr>`).join('')) ,
+        'These are the fastest wins — pages already ranking on page 1–3. Improve content/links for these queries first.')}
+      ${card('Top queries (last 28 days)', tbl(['Query','#Position','#Clicks','#Impressions'],
+        d.top.map((r) => `<tr><td>${esc(r.query)}</td><td class="num">${r.position}</td><td class="num">${fmt(r.clicks)}</td><td class="num">${fmt(r.impressions)}</td></tr>`).join('')))}
+      ${card('Top pages (last 28 days)', tbl(['Page','#Position','#Clicks','#Impressions'],
+        d.pages.map((r) => `<tr><td class="url">${shortUrl(r.page)}</td><td class="num">${r.position}</td><td class="num">${fmt(r.clicks)}</td><td class="num">${fmt(r.impressions)}</td></tr>`).join('')))}`;
+  },
+
+  async Indexation() {
+    const d = await get('coverage');
+    const dates = [...new Set(d.history.map((h) => h.date))];
+    const states = [...new Set(d.history.map((h) => h.state ?? 'unknown'))];
+    const palette = [css('--s2'), css('--s3'), css('--critical'), css('--s1'), css('--s4')];
+    main.innerHTML = `
+      ${card('Index coverage over time', '<div class="chart-wrap"><canvas id="cov"></canvas></div>')}
+      ${card('Pages NOT indexed (latest check)', d.latest.length
+        ? tbl(['URL','State','Google canonical'], d.latest.map((r) =>
+            `<tr><td class="url">${shortUrl(r.url)}</td><td>${esc(r.coverage_state)}</td><td class="url">${shortUrl(r.google_canonical ?? '')}</td></tr>`).join(''))
+        : '<p class="hint">All checked pages are indexed 🎉</p>')}`;
+    const sets = states.map((s, i) => ({
+      label: s, color: palette[i % palette.length],
+      data: dates.map((dt) => d.history.find((h) => h.date === dt && (h.state ?? 'unknown') === s)?.n ?? 0),
+    }));
+    const c = new Chart(document.getElementById('cov'), {
+      type: 'bar',
+      data: { labels: dates, datasets: sets.map((s) => ({ label: s.label, data: s.data,
+        backgroundColor: s.color, stack: 'cov', borderRadius: 3, borderSkipped: false,
+        borderWidth: 1, borderColor: css('--surface') })) },
+      options: baseOpts({ plugins: { legend: { display: true, position: 'bottom',
+        labels: { boxWidth: 10, boxHeight: 10 } }, tooltip: { enabled: true } },
+        scales: { x: { stacked: true, grid: { display: false } },
+          y: { stacked: true, grid: { color: css('--grid') }, border: { display: false } } } }),
+    });
+    charts.push(c);
+  },
+
+  async Performance() {
+    const d = await get('performance');
+    main.innerHTML = `
+      ${card('Lighthouse mobile scores (latest run)', d.latest.length
+        ? tbl(['Page','#Score','#LCP (lab)','#CLS','#TBT','#Field LCP','#Field INP'],
+          d.latest.map((r) => `<tr><td class="url">${esc(r.url)}</td>
+            <td class="num">${r.perf_score ?? '–'}</td>
+            <td class="num">${r.lcp_ms ? (r.lcp_ms/1000).toFixed(1) + 's' : '–'}</td>
+            <td class="num">${r.cls?.toFixed(3) ?? '–'}</td>
+            <td class="num">${r.tbt_ms ?? '–'}ms</td>
+            <td class="num">${r.field_lcp_ms ? (r.field_lcp_ms/1000).toFixed(1) + 's' : '–'}</td>
+            <td class="num">${r.field_inp_ms ? r.field_inp_ms + 'ms' : '–'}</td></tr>`).join(''))
+        : '<p class="hint">No PageSpeed data yet — set <code>PSI_API_KEY</code> in .env and run <code>npm run collect:psi</code>.</p>',
+        'Field columns are real-user CrUX data (28-day). Lab is Lighthouse simulated.')}
+      ${card('Slow server responses (latest crawl, > 1.5s)', d.slowPages.length
+        ? tbl(['URL','#Response'], d.slowPages.map((r) =>
+            `<tr><td class="url">${shortUrl(r.url)}</td><td class="num">${r.response_ms}ms</td></tr>`).join(''))
+        : '<p class="hint">No slow pages in the latest crawl.</p>')}`;
+  },
+
+  async Issues() {
+    const d = await get('issues');
+    main.innerHTML = `
+      ${card(`Open issues (${d.open.length}) — sorted by priority`, tbl(['#','Severity','Issue','URL','Detail',''],
+        d.open.map((r) => `<tr><td class="num">#${r.id}</td><td>${sevBadge(r.severity)}</td>
+          <td>${esc(r.title)}</td><td class="url">${shortUrl(r.url)}</td>
+          <td class="url">${esc(r.detail ?? '')}</td>
+          <td><button class="act" data-issue="${r.id}" data-status="ignored">ignore</button></td></tr>`).join('')),
+        'Fix the top issue with <code>npm run fix</code> (or <code>npm run fix -- --id N</code>) — Claude edits your site repo directly and rebuilds.')}
+      ${card('Recently fixed / resolved', tbl(['#','Issue','URL','Status','Note'],
+        d.recent.map((r) => `<tr><td class="num">#${r.id}</td><td>${esc(r.title)}</td>
+          <td class="url">${shortUrl(r.url)}</td><td>${esc(r.status)}</td><td>${esc(r.fix_note ?? '')}</td></tr>`).join('')))}`;
+    main.querySelectorAll('[data-issue]').forEach((b) => b.onclick = async () => {
+      await post(`issues/${b.dataset.issue}`, b.dataset.status); views.Issues();
+    });
+  },
+
+  async Topics() {
+    const d = await get('topics');
+    main.innerHTML = `
+      ${card(`Suggested topics (${d.suggested.length}) — approve to queue for writing`, tbl(['#Score','Topic',''],
+        d.suggested.map((t) => `<tr><td class="num">${Math.round(t.score)}</td><td>${esc(t.text)}</td>
+          <td><button class="act" data-topic="${t.id}" data-status="approved">✓ approve</button>
+              <button class="act" data-topic="${t.id}" data-status="rejected">✕ reject</button></td></tr>`).join('')),
+        'Approved topics are written by <code>npm run write</code> — Claude drafts the post in your repo following existing conventions.')}
+      ${card(`Approved — waiting for writer (${d.approved.length})`, tbl(['#Score','Topic'],
+        d.approved.map((t) => `<tr><td class="num">${Math.round(t.score)}</td><td>${esc(t.text)}</td></tr>`).join('')))}
+      ${card('Written', tbl(['Topic','Note'],
+        d.written.map((t) => `<tr><td>${esc(t.text)}</td><td>${esc(t.note ?? '')}</td></tr>`).join('')))}
+      ${card('Raw mined questions (top 100)', tbl(['Question','Source'],
+        d.questions.map((r) => `<tr><td>${esc(r.text)}</td><td>${esc(r.source)}</td></tr>`).join('')))}`;
+    main.querySelectorAll('[data-topic]').forEach((b) => b.onclick = async () => {
+      await post(`topics/${b.dataset.topic}`, b.dataset.status); views.Topics();
+    });
+  },
+
+  async GEO() {
+    const d = await get('geo');
+    main.innerHTML = card('AI visibility checks (latest run)', d.checks.length
+      ? tbl(['Status','Check','Detail'], d.checks.map((r) =>
+          `<tr><td><span class="badge b-${r.status}">${r.status}</span></td>
+           <td>${esc(r.name)}</td><td>${esc(r.detail ?? '')}</td></tr>`).join(''))
+      : '<p class="hint">No GEO data yet — run <code>npm run collect:geo</code>.</p>',
+      'bot-access = robots.txt rules per AI crawler · live-fetch detects WAF blocks · schema = FAQPage presence for citability.');
+  },
+
+  async Backlinks() {
+    const d = await get('backlinks');
+    main.innerHTML = card(`Backlinks (${fmt(d.count)} tracked)`, d.count
+      ? tbl(['#DR','Source','Target','Anchor'], d.list.map((r) =>
+          `<tr><td class="num">${r.domain_rating ?? '–'}</td><td class="url">${esc(r.source_url)}</td>
+           <td class="url">${shortUrl(r.target_url ?? '')}</td><td>${esc(r.anchor ?? '')}</td></tr>`).join(''))
+      : '<p class="hint">No backlinks imported yet. Sign up free at <b>Ahrefs Webmaster Tools</b> (your own verified site), export the backlinks CSV, drop it into <code>data/imports/</code>, then run <code>npm run collect:backlinks</code>.</p>');
+  },
+};
+
+// ---------- Router ----------
+TABS.forEach((t) => {
+  const b = document.createElement('button');
+  b.textContent = t;
+  b.onclick = () => { location.hash = t; };
+  nav.appendChild(b);
+});
+async function route() {
+  const tab = TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'Overview';
+  [...nav.children].forEach((b) => b.classList.toggle('active', b.textContent === tab));
+  destroyCharts();
+  main.innerHTML = '<p class="hint">Loading…</p>';
+  try { await views[tab](); }
+  catch (e) { main.innerHTML = `<p class="hint">Error: ${esc(e.message)}</p>`; }
+}
+window.addEventListener('hashchange', route);
+document.getElementById('stamp').textContent = ORIGIN.replace(/^https?:\/\//, '') + ' · local dashboard';
+route();
+</script>
+</body>
+</html>
